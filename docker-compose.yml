@@ -1,0 +1,67 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: klokin-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ROOT_PASSWORD:-postgres}
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/master-schema.sql:/docker-entrypoint-initdb.d/01-master-schema.sql
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Klokin Application
+  klokin:
+    build: .
+    container_name: klokin-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      DEFAULT_TENANT: client
+
+      # Database Configuration (standardized credentials)
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-klokin_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-klokin_password}
+      MASTER_DB_NAME: klokin_master
+
+      # CompreFace
+      COMPREFACE_API_KEY: ${COMPREFACE_API_KEY}
+      COMPREFACE_URL: ${COMPREFACE_URL:-https://faces.klokin.app}
+
+      # Security
+      BCRYPT_ROUNDS: 10
+      SESSION_SECRET: ${SESSION_SECRET:-change_this_secret}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./assets:/app/assets:ro
+    healthcheck:
+      test: [ "CMD", "node", "-e", "require('http').get('http://localhost:3000/api/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  default:
+    name: klokin-network
